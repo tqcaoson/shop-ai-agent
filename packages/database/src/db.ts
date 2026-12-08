@@ -61,6 +61,7 @@ export function initDb() {
   CREATE TABLE IF NOT EXISTS knowledge_chunks (id TEXT PRIMARY KEY, document_id TEXT NOT NULL, chunk_index INTEGER NOT NULL, content TEXT NOT NULL, metadata TEXT DEFAULT '{}', vector_point_id TEXT);
   CREATE TABLE IF NOT EXISTS ai_usage_logs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, shop_id TEXT DEFAULT 'shop-001', model TEXT NOT NULL, input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, estimated_cost REAL NOT NULL, created_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS agent_idempotency_keys (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, action TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(user_id, idempotency_key, action));
+  CREATE TABLE IF NOT EXISTS agent_approval_requests (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, order_id TEXT NOT NULL, order_number TEXT NOT NULL, total_amount INTEGER NOT NULL, status TEXT DEFAULT 'PENDING', created_at TEXT NOT NULL, decided_by TEXT, decided_at TEXT);
   `);
 
   // Quyền mặc định của shop, kèm mô tả tiếng Việt.

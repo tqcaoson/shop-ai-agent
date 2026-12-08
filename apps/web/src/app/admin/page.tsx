@@ -68,6 +68,7 @@ export default function Admin() {
   const [products, setProducts] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
   const [usage, setUsage] = useState<any>(null);
+  const [approvals, setApprovals] = useState<any[]>([]);
   const [orderFilter, setOrderFilter] = useState("ALL");
   const [busy, setBusy] = useState(false);
 
@@ -87,6 +88,9 @@ export default function Admin() {
     api("/products?include_inactive=1")
       .then(setProducts)
       .catch(() => setProducts([]));
+    api("/agent/approvals")
+      .then(setApprovals)
+      .catch(() => setApprovals([]));
     if (admin) {
       api("/users")
         .then(setUsers)
@@ -123,6 +127,29 @@ export default function Admin() {
       refresh();
     } catch (e: any) {
       toast(e.message, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Duyệt/từ chối yêu cầu hủy đơn giá trị lớn từ chat AI.
+  const decideApproval = async (request: any, approve: boolean) => {
+    const ok = await confirmDialog(
+      approve
+        ? `Duyệt hủy đơn ${request.order_number} (${money(request.total_amount)})? Tồn kho sẽ được hoàn lại.`
+        : `Từ chối yêu cầu hủy đơn ${request.order_number}? Đơn vẫn giữ nguyên.`,
+    );
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const d = await api(`/agent/approvals/${request.id}/${approve ? "approve" : "reject"}`, {
+        method: "POST",
+      });
+      toast(d.message);
+      refresh();
+    } catch (e: any) {
+      toast(e.message, "error");
+      refresh();
     } finally {
       setBusy(false);
     }
@@ -424,6 +451,59 @@ export default function Admin() {
               </div>
             </div>
           </div>
+
+          {approvals.length > 0 && (
+            <div className="shop-card p-4 mt-3">
+              <h2 className="h5 fw-bold mb-1">🛡️ Yêu cầu duyệt hủy đơn lớn (từ chat AI)</h2>
+              <p className="text-muted small mb-3">
+                Khách hủy đơn giá trị lớn qua trợ lý AI phải có nhân viên duyệt. Duyệt xong đơn
+                mới bị hủy và hoàn tồn kho.
+              </p>
+              <div className="d-grid gap-2">
+                {approvals.map((r) => (
+                  <div
+                    key={r.id}
+                    className="d-flex flex-wrap justify-content-between align-items-center gap-2 border rounded-4 p-3"
+                  >
+                    <div>
+                      <div className="fw-bold">
+                        {r.order_number} · {money(r.total_amount)}
+                      </div>
+                      <div className="text-muted small">
+                        {r.customer_name} ({r.customer_email}) ·{" "}
+                        {new Date(r.created_at).toLocaleString("vi-VN")} · trạng thái đơn:{" "}
+                        {STATUS_TEXT[r.order_status] || r.order_status}
+                      </div>
+                    </div>
+                    {r.status === "PENDING" ? (
+                      <div className="d-flex gap-2">
+                        <button
+                          className="btn btn-sm btn-danger fw-bold rounded-pill px-3"
+                          disabled={busy}
+                          onClick={() => decideApproval(r, true)}
+                        >
+                          ✅ Duyệt hủy
+                        </button>
+                        <button
+                          className="btn btn-sm btn-outline-secondary fw-bold rounded-pill px-3"
+                          disabled={busy}
+                          onClick={() => decideApproval(r, false)}
+                        >
+                          Từ chối
+                        </button>
+                      </div>
+                    ) : (
+                      <span
+                        className={`badge rounded-pill ${r.status === "APPROVED" ? "bg-danger" : "bg-secondary"}`}
+                      >
+                        {r.status === "APPROVED" ? "Đã duyệt hủy" : "Đã từ chối"}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </>
       )}
 

@@ -7,7 +7,30 @@ export type Intent =
   | "ORDER_QUERY"
   | "CART_ACTION"
   | "PURCHASE_ACTION"
+  | "CANCEL_ORDER"
+  | "BLOCKED_ACTION"
   | "UNKNOWN";
+
+/**
+ * Hành động ghi mà Agent đề xuất và đang chờ người dùng xác nhận.
+ * Agent KHÔNG tự thực thi: API lưu đề xuất này, giao diện hiện nút
+ * Xác nhận/Hủy bỏ, người dùng bấm xác nhận thì backend kiểm tra lại
+ * (quyền, sở hữu, trạng thái, tồn kho) rồi mới chạy thật.
+ */
+export interface PendingActionProposal {
+  type: "CREATE_ORDER" | "ADD_TO_CART" | "CANCEL_ORDER";
+  /** Tóm tắt dễ đọc để hiện cho người dùng trước khi xác nhận. */
+  summary: string;
+  payload: Record<string, unknown>;
+}
+
+/** Yêu cầu cần nhân viên duyệt (ví dụ hủy đơn giá trị lớn). */
+export interface ApprovalRequestProposal {
+  type: "CANCEL_LARGE_ORDER";
+  orderId: string;
+  orderNumber: string;
+  total: number;
+}
 
 /** Trạng thái của một lượt chạy agent, đi qua từng node của workflow. */
 export interface AgentState {
@@ -21,6 +44,8 @@ export interface AgentState {
   toolResults: unknown[];
   requiresApproval: boolean;
   response: string;
+  pendingAction?: PendingActionProposal;
+  approvalRequest?: ApprovalRequestProposal;
 }
 
 // Tool -> quyền tương ứng, dùng ở cả API và MCP Server.

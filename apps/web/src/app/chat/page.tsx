@@ -4,16 +4,23 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { api } from "../../lib/api";
+import { api, notifyCartChanged } from "../../lib/api";
+import { toast } from "../../components/Feedback";
 
 const SUGGESTIONS = [
   "Chính sách đổi trả thế nào?",
   "áo thun giá bao nhiêu",
   "đơn hàng của tôi",
-  "phí ship bao nhiêu",
+  "mua áo thun cotton",
 ];
 
-type Message = { role: "user" | "bot"; text: string; needsApproval?: boolean };
+type Message = {
+  role: "user" | "bot";
+  text: string;
+  needsApproval?: boolean;
+  pendingAction?: { id: string; summary: string };
+  actionState?: "pending" | "working" | "done" | "rejected";
+};
 
 export default function Chat() {
   const [msg, setMsg] = useState("");
@@ -28,7 +35,10 @@ export default function Chat() {
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    if (!el) return;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })),
+    );
   }, [log, sending]);
 
   const send = async (text?: string) => {
@@ -46,7 +56,15 @@ export default function Chat() {
       });
       setLog((prev) => [
         ...prev,
-        { role: "bot", text: d.response, needsApproval: !!d.requiresApproval },
+        {
+          role: "bot",
+          text: d.response,
+          needsApproval: !!d.requiresApproval && !d.pendingAction,
+          pendingAction: d.pendingAction
+            ? { id: d.pendingAction.id, summary: d.pendingAction.summary }
+            : undefined,
+          actionState: d.pendingAction ? "pending" : undefined,
+        },
       ]);
     } catch (e: any) {
       setLog((prev) => [
@@ -58,6 +76,39 @@ export default function Chat() {
       ]);
     } finally {
       setSending(false);
+    }
+  };
+
+  // Bấm Xác nhận/Hủy bỏ trên đề xuất của AI (đặt đơn, hủy đơn, thêm giỏ).
+  const decideAction = async (index: number, message: Message, confirm: boolean) => {
+    if (!message.pendingAction || message.actionState !== "pending") return;
+    setLog((prev) =>
+      prev.map((m, i) => (i === index ? { ...m, actionState: "working" as const } : m)),
+    );
+    try {
+      const d = await api(`/agent/actions/${confirm ? "confirm" : "reject"}`, {
+        method: "POST",
+        body: JSON.stringify({ action_id: message.pendingAction.id }),
+      });
+      setLog((prev) => [
+        ...prev.map((m, i) =>
+          i === index
+            ? { ...m, actionState: confirm ? ("done" as const) : ("rejected" as const) }
+            : m,
+        ),
+        { role: "bot" as const, text: d.message },
+      ]);
+      if (confirm) {
+        notifyCartChanged();
+        toast(d.message);
+      }
+    } catch (e: any) {
+      setLog((prev) => [
+        ...prev.map((m, i) =>
+          i === index ? { ...m, actionState: "rejected" as const } : m,
+        ),
+        { role: "bot" as const, text: e.message || "Không thực hiện được, bạn thử lại giúp mình nhé." },
+      ]);
     }
   };
 
@@ -104,6 +155,33 @@ export default function Chat() {
                           ⚠️ Cần bạn xác nhận trước khi thực hiện
                         </span>
                       </>
+                    )}
+                    {m.pendingAction && (
+                      <div className="chat-action-box">
+                        <div className="chat-action-summary">{m.pendingAction.summary}</div>
+                        {m.actionState === "pending" || m.actionState === "working" ? (
+                          <div className="chat-action-buttons">
+                            <button
+                              className="chat-action-confirm"
+                              disabled={m.actionState === "working"}
+                              onClick={() => decideAction(i, m, true)}
+                            >
+                              {m.actionState === "working" ? "Đang xử lý..." : "✅ Xác nhận"}
+                            </button>
+                            <button
+                              className="chat-action-reject"
+                              disabled={m.actionState === "working"}
+                              onClick={() => decideAction(i, m, false)}
+                            >
+                              Hủy bỏ
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="chat-action-done">
+                            {m.actionState === "done" ? "✅ Đã xác nhận" : "Đã bỏ qua đề xuất"}
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>

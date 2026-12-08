@@ -5,29 +5,25 @@
 // Lưu ý: intent KHÔNG quyết định authorization — backend kiểm tra
 // quyền độc lập trước mỗi tool.
 import type { Intent } from "../../../shared-types/src/index.js";
+import { detectBlockedReason, normalizeMessage } from "./action-parse.js";
 
 export function classifyIntent(message: string): Intent {
-  const m =
-    " " +
-    message
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/đ/g, "d") // "đ" không tách dấu được bằng NFD, phải đổi tay
-      .replace(/[̀-ͯ]/g, "")
-      .replace(/[^a-z0-9\s]/g, " ") +
-    " ";
+  const m = normalizeMessage(message);
   const tokens = new Set(m.trim().split(/\s+/));
-  const hasPhrase = (p: string) => m.includes(` ${p} `) || m.includes(` ${p}`);
+  // Khớp trọn cụm từ để "doi gia" không khớp nhầm "doi giay" (đôi giày).
+  const hasPhrase = (p: string) => m.includes(` ${p} `);
   const hasToken = (...words: string[]) => words.some((w) => tokens.has(w));
-  if (hasPhrase("don hang") || hasPhrase("ma don") || hasToken("order")) return "ORDER_QUERY";
-  if (
-    hasPhrase("dat hang") ||
-    hasPhrase("thanh toan") ||
-    hasPhrase("tao don") ||
-    hasToken("checkout")
-  )
-    return "PURCHASE_ACTION";
-  if (hasPhrase("gio hang") || hasPhrase("them vao gio") || hasToken("cart")) return "CART_ACTION";
+
+  // Ngoài quyền / của người khác: chặn trước mọi ý định khác, ví dụ
+  // "xem đơn của người khác", "xóa sản phẩm giúp tôi".
+  if (detectBlockedReason(message)) return "BLOCKED_ACTION";
+
+  // Hủy đơn phải kiểm tra trước ORDER_QUERY vì "hủy đơn hàng" cũng
+  // chứa cụm "don hang".
+  if (hasPhrase("huy don") || hasPhrase("huy order") || hasToken("cancel")) return "CANCEL_ORDER";
+
+  // Câu hỏi chính sách kiểm tra trước mua hàng: "chính sách đặt hàng",
+  // "phí ship khi đặt hàng" là câu hỏi kiến thức, không phải đặt đơn.
   if (
     hasPhrase("doi tra") ||
     hasPhrase("bao hanh") ||
@@ -37,6 +33,34 @@ export function classifyIntent(message: string): Intent {
     hasToken("ship")
   )
     return "KNOWLEDGE_QUERY";
+
+  if (
+    hasPhrase("dat hang") ||
+    hasPhrase("dat don") ||
+    hasPhrase("len don") ||
+    hasPhrase("thanh toan") ||
+    hasPhrase("tao don") ||
+    hasToken("checkout", "mua")
+  )
+    return "PURCHASE_ACTION";
+
+  if (
+    hasPhrase("gio hang") ||
+    hasPhrase("vao gio") ||
+    (hasToken("them") && hasToken("gio")) ||
+    hasToken("cart")
+  )
+    return "CART_ACTION";
+
+  if (
+    hasPhrase("don hang") ||
+    hasPhrase("ma don") ||
+    hasPhrase("xem don") ||
+    hasPhrase("don cua toi") ||
+    hasToken("order")
+  )
+    return "ORDER_QUERY";
+
   if (
     hasToken(
       "gia",

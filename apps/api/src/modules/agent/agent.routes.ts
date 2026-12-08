@@ -29,8 +29,17 @@ import {
   requirePermission,
   type AuthedRequest,
 } from "../../lib/middleware";
+import { config } from "../../config";
 import { handleRouteError, sendError } from "../../lib/errors";
 import { appState } from "../../lib/state";
+import {
+  confirmPendingAction,
+  createApprovalRequest,
+  decideApprovalRequest,
+  listApprovalRequests,
+  rejectPendingAction,
+  storePendingAction,
+} from "./agent-actions";
 import { shop } from "./shop-tools";
 
 export const agentRouter = Router();
@@ -132,11 +141,27 @@ agentRouter.post("/chat", optionalAuth, rateLimit(20, 60_000), async (req: Authe
         roles,
         permissions,
         isGuest,
+        largeOrderThreshold: config.largeOrderThreshold,
         rag: (question) => searchKnowledge(question, roles, 4),
-        shop: (tool, args) => shop(tool, args, userId),
+        shop: (tool, args) =>
+          shop(tool, args, userId, roles.includes("ADMIN") || roles.includes("STAFF")),
         llm,
       },
     );
+
+    // Agent đề xuất hành động ghi: lưu lại chờ người dùng bấm xác nhận
+    // trong chatbox. Agent không bao giờ tự thực thi.
+    const pendingAction =
+      result.pendingAction && req.user
+        ? storePendingAction(req.user.id, result.pendingAction)
+        : undefined;
+
+    // Hủy đơn giá trị lớn: tạo yêu cầu cho nhân viên duyệt.
+    let approvalRequest: Record<string, unknown> | undefined;
+    if (result.approvalRequest && req.user) {
+      approvalRequest = createApprovalRequest(req.user.id, result.approvalRequest);
+      result.response += ` Mã yêu cầu duyệt: ${String(approvalRequest.id).slice(0, 8)}.`;
+    }
 
     db.prepare(
       "INSERT INTO agent_messages (id, session_id, role, content, created_at) VALUES (?, ?, 'assistant', ?, ?)",
@@ -149,6 +174,10 @@ agentRouter.post("/chat", optionalAuth, rateLimit(20, 60_000), async (req: Authe
       requiresApproval: result.requiresApproval,
       sources: result.retrievedDocuments,
       toolCalls: result.toolCalls,
+      pendingAction,
+      approvalRequest: approvalRequest
+        ? { id: approvalRequest.id, order_number: approvalRequest.order_number }
+        : undefined,
     };
 
     // Chỉ cache câu trả lời knowledge, không cache đơn hàng, tồn kho hay thao tác ghi.
@@ -179,3 +208,59 @@ agentRouter.get("/usage", auth, requirePermission("user.manage"), (_req, res) =>
     logs: db.prepare("SELECT * FROM ai_usage_logs ORDER BY created_at DESC LIMIT 50").all(),
   });
 });
+
+const actionSchema = z.object({ action_id: z.string().min(1) });
+
+/**
+ * POST /agent/actions/confirm — người dùng bấm Xác nhận trong chatbox.
+ * Backend kiểm tra lại quyền, sở hữu, trạng thái và tồn kho tại thời
+ * điểm này rồi mới thực thi (đặt đơn / thêm giỏ / hủy đơn).
+ */
+agentRouter.post("/actions/confirm", auth, (req: AuthedRequest, res) => {
+  const body = actionSchema.safeParse(req.body);
+  if (!body.success || !req.user) {
+    return sendError(res, 400, "Yêu cầu xác nhận không hợp lệ.");
+  }
+  try {
+    return res.json(confirmPendingAction(req.user, body.data.action_id));
+  } catch (error) {
+    return handleRouteError(res, error);
+  }
+});
+
+/** POST /agent/actions/reject — người dùng bấm Hủy bỏ đề xuất. */
+agentRouter.post("/actions/reject", auth, (req: AuthedRequest, res) => {
+  const body = actionSchema.safeParse(req.body);
+  if (!body.success || !req.user) {
+    return sendError(res, 400, "Yêu cầu không hợp lệ.");
+  }
+  return res.json(rejectPendingAction(req.user.id, body.data.action_id));
+});
+
+/**
+ * GET /agent/approvals — yêu cầu duyệt hủy đơn lớn cho trang quản trị.
+ * Nhân viên có quyền order.manage (STAFF/ADMIN) mới xem được.
+ */
+agentRouter.get("/approvals", auth, requirePermission("order.manage"), (_req, res) => {
+  return res.json(listApprovalRequests());
+});
+
+/** POST /agent/approvals/:id/approve|reject — nhân viên duyệt/từ chối. */
+agentRouter.post(
+  "/approvals/:id/:decision",
+  auth,
+  requirePermission("order.manage"),
+  (req: AuthedRequest, res) => {
+    if (!req.user) return sendError(res, 401, "Cần đăng nhập.");
+    if (req.params.decision !== "approve" && req.params.decision !== "reject") {
+      return sendError(res, 400, "Quyết định không hợp lệ.");
+    }
+    try {
+      return res.json(
+        decideApprovalRequest(req.user, req.params.id, req.params.decision === "approve"),
+      );
+    } catch (error) {
+      return handleRouteError(res, error);
+    }
+  },
+);

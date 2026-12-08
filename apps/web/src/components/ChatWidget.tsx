@@ -8,7 +8,8 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { api, getStoredUser } from "../lib/api";
+import { api, getStoredUser, notifyCartChanged } from "../lib/api";
+import { toast } from "./Feedback";
 
 type Message = {
   id: number;
@@ -16,13 +17,16 @@ type Message = {
   text: string;
   time: string;
   needsApproval?: boolean;
+  // Hành động AI đề xuất (đặt đơn/hủy đơn/thêm giỏ) đang chờ xác nhận.
+  pendingAction?: { id: string; summary: string };
+  actionState?: "pending" | "working" | "done" | "rejected";
 };
 
 const SUGGESTIONS = [
   "Chính sách đổi trả thế nào?",
   "áo thun giá bao nhiêu",
   "đơn hàng của tôi",
-  "phí ship bao nhiêu",
+  "mua áo thun cotton",
 ];
 
 function nowTime() {
@@ -56,7 +60,12 @@ export default function ChatWidget() {
   // Tự cuộn xuống tin nhắn mới nhất.
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    if (!el) return;
+    // Chờ trình duyệt vẽ xong tin nhắn mới (kèm hộp xác nhận) rồi mới
+    // cuộn, nếu không hộp nút bấm bị khuất dưới khung chat.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })),
+    );
   }, [messages, sending, open]);
 
   // Nơi khác trong trang (ví dụ nút ở hero) có thể mở chatbox
@@ -118,7 +127,11 @@ export default function ChatWidget() {
           role: "bot",
           text: d.response,
           time: nowTime(),
-          needsApproval: !!d.requiresApproval,
+          needsApproval: !!d.requiresApproval && !d.pendingAction,
+          pendingAction: d.pendingAction
+            ? { id: d.pendingAction.id, summary: d.pendingAction.summary }
+            : undefined,
+          actionState: d.pendingAction ? "pending" : undefined,
         },
       ]);
     } catch (e: any) {
@@ -134,6 +147,46 @@ export default function ChatWidget() {
     } finally {
       setSending(false);
       setTimeout(() => inputRef.current?.focus(), 50);
+    }
+  };
+
+  // Người dùng bấm Xác nhận/Hủy bỏ trên đề xuất của AI. Backend kiểm
+  // tra lại toàn bộ điều kiện rồi mới thực thi; kết quả hiện thành
+  // tin nhắn mới của trợ lý.
+  const decideAction = async (message: Message, confirm: boolean) => {
+    if (!message.pendingAction || message.actionState !== "pending") return;
+    setMessages((prev) =>
+      prev.map((m) => (m.id === message.id ? { ...m, actionState: "working" } : m)),
+    );
+    try {
+      const d = await api(`/agent/actions/${confirm ? "confirm" : "reject"}`, {
+        method: "POST",
+        body: JSON.stringify({ action_id: message.pendingAction.id }),
+      });
+      setMessages((prev) => [
+        ...prev.map((m) =>
+          m.id === message.id
+            ? { ...m, actionState: confirm ? ("done" as const) : ("rejected" as const) }
+            : m,
+        ),
+        { id: nextId.current++, role: "bot" as const, text: d.message, time: nowTime() },
+      ]);
+      if (confirm) {
+        notifyCartChanged();
+        toast(d.message);
+      }
+    } catch (e: any) {
+      setMessages((prev) => [
+        ...prev.map((m) =>
+          m.id === message.id ? { ...m, actionState: "rejected" as const } : m,
+        ),
+        {
+          id: nextId.current++,
+          role: "bot" as const,
+          text: e.message || "Không thực hiện được, bạn thử lại giúp mình nhé.",
+          time: nowTime(),
+        },
+      ]);
     }
   };
 
@@ -184,6 +237,33 @@ export default function ChatWidget() {
                             ⚠️ Cần bạn xác nhận trước khi thực hiện
                           </span>
                         </>
+                      )}
+                      {m.pendingAction && (
+                        <div className="chat-action-box">
+                          <div className="chat-action-summary">{m.pendingAction.summary}</div>
+                          {m.actionState === "pending" || m.actionState === "working" ? (
+                            <div className="chat-action-buttons">
+                              <button
+                                className="chat-action-confirm"
+                                disabled={m.actionState === "working"}
+                                onClick={() => decideAction(m, true)}
+                              >
+                                {m.actionState === "working" ? "Đang xử lý..." : "✅ Xác nhận"}
+                              </button>
+                              <button
+                                className="chat-action-reject"
+                                disabled={m.actionState === "working"}
+                                onClick={() => decideAction(m, false)}
+                              >
+                                Hủy bỏ
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="chat-action-done">
+                              {m.actionState === "done" ? "✅ Đã xác nhận" : "Đã bỏ qua đề xuất"}
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
                     <div className="chat-time">{m.time}</div>

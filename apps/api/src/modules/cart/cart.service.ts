@@ -101,3 +101,10 @@ export function updateCartItemQuantity(userId: string, cartItemId: string, quant
 
   return getCart(userId);
 }
+
+/** Xóa toàn bộ món trong giỏ (sau khi đặt hàng từ giỏ thành công). */
+export function clearCart(userId: string): Cart {
+  const cart = getCart(userId);
+  db.prepare("DELETE FROM cart_items WHERE cart_id=?").run(cart.id);
+  return getCart(userId);
+}

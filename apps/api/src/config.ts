@@ -16,4 +16,8 @@ export const config = {
   // Thư mục chứa tài liệu knowledge (products, policies, operations).
   // server.ts chạy từ apps/api nên phải lùi 2 cấp mới tới thư mục gốc.
   knowledgeDir: path.join(process.cwd(), "..", "..", "knowledge"),
+
+  // Ngưỡng đơn giá trị lớn (VND): hủy đơn từ mức này trở lên qua chat
+  // AI phải có nhân viên duyệt, không hủy trực tiếp.
+  largeOrderThreshold: Number(process.env.AGENT_LARGE_ORDER_VND || 2_000_000),
 };

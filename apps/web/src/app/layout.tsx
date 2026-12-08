@@ -18,7 +18,12 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="vi">
+    // suppressHydrationWarning: một số tiện ích trình duyệt (Grammarly,
+    // Dark Reader, dịch trang...) tự gắn thuộc tính vào html/body trước
+    // khi React chạy, làm React báo lỗi hydration dù code không sai.
+    // Thuộc tính này chỉ bỏ qua cảnh báo ở chính html/body, không che
+    // lỗi thật trong các component bên trong.
+    <html lang="vi" suppressHydrationWarning>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
@@ -27,7 +32,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           rel="stylesheet"
         />
       </head>
-      <body>
+      <body suppressHydrationWarning>
         <Header />
         <main className="container py-4 py-lg-5">{children}</main>
         <Footer />
