@@ -65,3 +65,11 @@ export async function api(path: string, init: RequestInit = {}) {
 
 /** Định dạng số tiền theo kiểu Việt Nam, ví dụ: 199.000 VND. */
 export const money = (n: number) => n.toLocaleString("vi-VN") + " VND";
+
+/**
+ * Báo cho Header biết giỏ hàng vừa thay đổi để cập nhật số trên
+ * biểu tượng giỏ hàng (gọi sau khi thêm/xóa/sửa số lượng/đặt đơn).
+ */
+export function notifyCartChanged() {
+  window.dispatchEvent(new Event("cart-changed"));
+}

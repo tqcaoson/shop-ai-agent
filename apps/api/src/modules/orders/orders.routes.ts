@@ -13,6 +13,7 @@ import {
   getOrderById,
   listOrders,
   updateOrderAddress,
+  updateOrderStatus,
   type OrderItemInput,
 } from "./orders.service";
 
@@ -153,3 +154,29 @@ ordersRouter.patch("/:id/address", auth, (req: AuthedRequest, res) => {
     return handleRouteError(res, error);
   }
 });
+
+const updateStatusSchema = z.object({
+  status: z.enum(["CONFIRMED", "SHIPPING", "DELIVERED", "CANCELLED"]),
+});
+
+/** PATCH /orders/:id/status — quản trị cập nhật trạng thái đơn. */
+ordersRouter.patch(
+  "/:id/status",
+  auth,
+  requirePermission("order.manage"),
+  (req: AuthedRequest, res) => {
+    const body = updateStatusSchema.safeParse(req.body);
+
+    if (!body.success) {
+      return sendError(res, 400, "Trạng thái không hợp lệ.");
+    }
+
+    try {
+      const order = updateOrderStatus(req.params.id, req.user!, body.data.status);
+
+      return res.json(order);
+    } catch (error) {
+      return handleRouteError(res, error);
+    }
+  },
+);

@@ -46,13 +46,16 @@ export function productWithVariants(product: Record<string, unknown>) {
  * Tìm theo từng từ khóa: mọi từ khóa đều phải xuất hiện trong tên
  * hoặc mô tả (ví dụ "áo thun" tìm được "Áo thun cotton trắng").
  */
-export function listProducts(query: string, category: string) {
+export function listProducts(query: string, category: string, includeInactive = false) {
   const keywords = normalizeSearchText(query).split(/\s+/).filter(Boolean);
 
-  const rows = db.prepare("SELECT * FROM products WHERE status='ACTIVE'").all() as Record<
-    string,
-    unknown
-  >[];
+  // Khách chỉ thấy sản phẩm đang bán; quản trị (includeInactive) thấy
+  // cả sản phẩm đã ẩn để còn hiện lại được.
+  const rows = db
+    .prepare(
+      includeInactive ? "SELECT * FROM products" : "SELECT * FROM products WHERE status='ACTIVE'",
+    )
+    .all() as Record<string, unknown>[];
 
   const filtered = rows.filter((product) => {
     const haystack = normalizeSearchText(`${product.name} ${product.description}`);
@@ -96,6 +99,7 @@ export interface CreateProductInput {
   description: string;
   price: number;
   category_id?: string;
+  stock?: number;
 }
 
 /** Tạo sản phẩm mới (ADMIN/STAFF có quyền product.write). */
@@ -114,13 +118,29 @@ export function createProduct(input: CreateProductInput, userId: string) {
     nowIso(),
   );
 
+  // Tạo kèm một biến thể mặc định có tồn kho, nếu không sản phẩm mới
+  // sẽ không mua được (giỏ hàng đặt theo biến thể).
+  db.prepare(
+    "INSERT INTO product_variants (id, product_id, sku, attributes, price, stock_quantity) VALUES (?, ?, ?, ?, ?, ?)",
+  ).run(
+    uid(),
+    id,
+    `SP-${id.slice(-6).toUpperCase()}`,
+    JSON.stringify({ "phân loại": "Mặc định" }),
+    input.price,
+    input.stock ?? 0,
+  );
+
   audit(userId, "product.create", id, "ALLOWED");
 
-  return db.prepare("SELECT * FROM products WHERE id=?").get(id);
+  return productWithVariants(
+    db.prepare("SELECT * FROM products WHERE id=?").get(id) as Record<string, unknown>,
+  );
 }
 
 export interface UpdateProductInput {
   name?: string;
+  description?: string;
   price?: number;
   status?: string;
 }
@@ -139,6 +159,14 @@ export async function updateProduct(id: string, input: UpdateProductInput) {
 
   if (input.name) {
     db.prepare("UPDATE products SET name=?, updated_at=? WHERE id=?").run(input.name, nowIso(), id);
+  }
+
+  if (input.description !== undefined) {
+    db.prepare("UPDATE products SET description=?, updated_at=? WHERE id=?").run(
+      input.description,
+      nowIso(),
+      id,
+    );
   }
 
   if (input.price) {
@@ -161,4 +189,39 @@ export async function updateProduct(id: string, input: UpdateProductInput) {
   await cache.del(cache.productKey(id));
 
   return db.prepare("SELECT * FROM products WHERE id=?").get(id);
+}
+
+/**
+ * Cập nhật tồn kho/giá của một biến thể (trang quản trị).
+ * Cập nhật xong thì xóa cache chi tiết sản phẩm.
+ */
+export async function updateVariant(
+  productId: string,
+  variantId: string,
+  input: { stock_quantity?: number; price?: number },
+) {
+  const variant = db
+    .prepare("SELECT * FROM product_variants WHERE id=? AND product_id=?")
+    .get(variantId, productId);
+
+  if (!variant) {
+    throw new HttpError(404, "Không tìm thấy biến thể.");
+  }
+
+  if (input.stock_quantity !== undefined) {
+    db.prepare("UPDATE product_variants SET stock_quantity=? WHERE id=?").run(
+      input.stock_quantity,
+      variantId,
+    );
+  }
+
+  if (input.price !== undefined) {
+    db.prepare("UPDATE product_variants SET price=? WHERE id=?").run(input.price, variantId);
+  }
+
+  await cache.del(cache.productKey(productId));
+
+  return db
+    .prepare("SELECT id, sku, attributes, price, stock_quantity FROM product_variants WHERE id=?")
+    .get(variantId);
 }

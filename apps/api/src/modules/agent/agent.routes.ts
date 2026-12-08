@@ -22,7 +22,13 @@ import {
 import { chatCompletion, isOpenAIConfigured } from "../../../../../packages/ai-core/src/openai";
 import { searchKnowledge } from "../../../../../packages/ai-core/src/rag";
 import { db, nowIso, uid } from "../../../../../packages/database/src/db";
-import { auth, rateLimit, requirePermission, type AuthedRequest } from "../../lib/middleware";
+import {
+  auth,
+  optionalAuth,
+  rateLimit,
+  requirePermission,
+  type AuthedRequest,
+} from "../../lib/middleware";
 import { handleRouteError, sendError } from "../../lib/errors";
 import { appState } from "../../lib/state";
 import { shop } from "./shop-tools";
@@ -34,8 +40,12 @@ const chatSchema = z.object({
   session_id: z.string().optional(),
 });
 
-/** POST /agent/chat — gửi một tin nhắn cho AI Agent. */
-agentRouter.post("/chat", auth, rateLimit(20, 60_000), async (req: AuthedRequest, res) => {
+/**
+ * POST /agent/chat — gửi một tin nhắn cho AI Agent.
+ * Khách chưa đăng nhập vẫn chat được như chatbox của các shop
+ * (hỏi kiến thức/sản phẩm); xem đơn hàng cá nhân thì phải đăng nhập.
+ */
+agentRouter.post("/chat", optionalAuth, rateLimit(20, 60_000), async (req: AuthedRequest, res) => {
   const body = chatSchema.safeParse(req.body);
 
   if (!body.success) {
@@ -54,7 +64,12 @@ agentRouter.post("/chat", auth, rateLimit(20, 60_000), async (req: AuthedRequest
     );
   }
 
-  const userId = req.user!.id;
+  const isGuest = !req.user;
+  const userId = req.user?.id ?? "guest";
+  // Khách được cấp quyền đọc tối thiểu: dùng agent + xem sản phẩm.
+  // Không có quyền xem đơn hàng (workflow tự chặn theo isGuest).
+  const roles = req.user?.roles ?? ["CUSTOMER"];
+  const permissions = req.user?.permissions ?? ["agent.use", "product.read"];
   const sessionId = body.data.session_id || uid();
 
   db.prepare(
@@ -67,7 +82,7 @@ agentRouter.post("/chat", auth, rateLimit(20, 60_000), async (req: AuthedRequest
 
   // Exact cache: chỉ dùng cho câu hỏi knowledge, key gồm tenant + phạm vi
   // quyền + phiên bản knowledge. Không cache câu trả lời chứa dữ liệu cá nhân.
-  const scope = req.user!.roles.join(",");
+  const scope = roles.join(",");
   const cacheKey = cache.exactKey("shop-001", scope, appState.knowledgeVersion, body.data.message);
   const cached = await cache.get(cacheKey);
 
@@ -114,9 +129,10 @@ agentRouter.post("/chat", auth, rateLimit(20, 60_000), async (req: AuthedRequest
       },
       {
         userId,
-        roles: req.user!.roles,
-        permissions: req.user!.permissions,
-        rag: (question) => searchKnowledge(question, req.user!.roles, 4),
+        roles,
+        permissions,
+        isGuest,
+        rag: (question) => searchKnowledge(question, roles, 4),
         shop: (tool, args) => shop(tool, args, userId),
         llm,
       },

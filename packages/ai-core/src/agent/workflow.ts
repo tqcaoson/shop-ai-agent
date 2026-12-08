@@ -11,6 +11,9 @@ export interface AgentContext {
   userId: string;
   roles: string[];
   permissions: string[];
+  // Khách chưa đăng nhập vẫn chat được (hỏi kiến thức/sản phẩm như
+  // chatbox của các shop), nhưng không xem được đơn hàng cá nhân.
+  isGuest?: boolean;
   // Hàm do API cung cấp — agent chỉ gọi, không tự truy cập DB.
   rag: (
     q: string,
@@ -157,6 +160,11 @@ export async function runAgent(input: AgentState, ctx: AgentContext): Promise<Ag
   }
 
   if (state.intent === "ORDER_QUERY") {
+    if (ctx.isGuest) {
+      state.response =
+        "Bạn cần đăng nhập để mình kiểm tra đơn hàng của bạn. Đăng nhập xong cứ hỏi lại \"đơn hàng của tôi\" nhé.";
+      return state;
+    }
     const orders = (await ctx.shop("list_my_orders", {})) as {
       order_number: string;
       status: string;
@@ -174,6 +182,13 @@ export async function runAgent(input: AgentState, ctx: AgentContext): Promise<Ag
           fallback,
         )
       : fallback;
+    return state;
+  }
+
+  // Khách chưa đăng nhập không thao tác được với giỏ hàng/đơn hàng.
+  if (ctx.isGuest) {
+    state.response =
+      "Bạn cần đăng nhập trước khi thêm vào giỏ hoặc đặt hàng. Đăng nhập xong mình hỗ trợ tiếp ngay.";
     return state;
   }
 

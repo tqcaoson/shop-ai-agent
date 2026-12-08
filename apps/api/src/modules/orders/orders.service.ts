@@ -238,3 +238,50 @@ export function updateOrderAddress(
 
   return db.prepare("SELECT * FROM orders WHERE id=?").get(orderId);
 }
+
+/**
+ * Các bước chuyển trạng thái đơn hợp lệ khi quản trị xử lý đơn.
+ * DELIVERED và CANCELLED là trạng thái cuối, không chuyển tiếp được.
+ */
+const ORDER_TRANSITIONS: Record<string, string[]> = {
+  PENDING: ["CONFIRMED", "CANCELLED"],
+  CONFIRMED: ["SHIPPING", "CANCELLED"],
+  SHIPPING: ["DELIVERED"],
+  DELIVERED: [],
+  CANCELLED: [],
+};
+
+/**
+ * Quản trị (ADMIN/STAFF) cập nhật trạng thái đơn: xác nhận, giao hàng,
+ * đã giao, hoặc hủy. Hủy đơn thì hoàn lại tồn kho như cancelOrder.
+ */
+export function updateOrderStatus(orderId: string, user: User, status: string) {
+  const order = findOrderOrThrow(orderId) as { status: string };
+
+  if (!isStaff(user)) {
+    throw new HttpError(403, "Chỉ quản trị mới được cập nhật trạng thái đơn.");
+  }
+
+  const allowed = ORDER_TRANSITIONS[order.status] || [];
+
+  if (!allowed.includes(status)) {
+    throw new HttpError(400, `Không chuyển được đơn từ ${order.status} sang ${status}.`);
+  }
+
+  db.prepare("UPDATE orders SET status=? WHERE id=?").run(status, orderId);
+
+  if (status === "CANCELLED") {
+    const items = orderItems(orderId) as { variant_id: string; quantity: number }[];
+
+    for (const item of items) {
+      db.prepare("UPDATE product_variants SET stock_quantity = stock_quantity + ? WHERE id=?").run(
+        item.quantity,
+        item.variant_id,
+      );
+    }
+  }
+
+  audit(user.id, `order.status.${status}`, orderId, "ALLOWED");
+
+  return db.prepare("SELECT * FROM orders WHERE id=?").get(orderId);
+}

@@ -1,7 +1,8 @@
-// Trang Chat AI: gửi câu hỏi cho agent, xem câu trả lời kèm nguồn.
+// Trang Chat AI (bản toàn trang). Ngoài trang này, chatbox AI còn
+// được nhúng ở góc phải mọi trang (xem components/ChatWidget.tsx).
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api } from "../../lib/api";
 
@@ -12,96 +13,151 @@ const SUGGESTIONS = [
   "phí ship bao nhiêu",
 ];
 
+type Message = { role: "user" | "bot"; text: string; needsApproval?: boolean };
+
 export default function Chat() {
-  const [msg, setMsg] = useState("Chính sách đổi trả thế nào?");
-  const [log, setLog] = useState<{ q: string; a: string }[]>([]);
+  const [msg, setMsg] = useState("");
+  const [log, setLog] = useState<Message[]>([
+    {
+      role: "bot",
+      text: "Xin chào! 👋 Mình là trợ lý AI của shop. Bạn cần tư vấn sản phẩm, đổi trả, phí ship hay kiểm tra đơn hàng?",
+    },
+  ]);
   const [sending, setSending] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [log, sending]);
 
   const send = async (text?: string) => {
     const question = (text ?? msg).trim();
     if (!question || sending) return;
 
+    setLog((prev) => [...prev, { role: "user", text: question }]);
+    setMsg("");
+    setSending(true);
+
     try {
-      setSending(true);
       const d = await api("/agent/chat", {
         method: "POST",
         body: JSON.stringify({ message: question }),
       });
-
-      setLog([
-        ...log,
+      setLog((prev) => [
+        ...prev,
+        { role: "bot", text: d.response, needsApproval: !!d.requiresApproval },
+      ]);
+    } catch (e: any) {
+      setLog((prev) => [
+        ...prev,
         {
-          q: question,
-          a: `${d.response}${d.requiresApproval ? "\n[CẦN XÁC NHẬN TRƯỚC KHI THỰC HIỆN]" : ""}`,
+          role: "bot",
+          text: `Xin lỗi, mình chưa xử lý được yêu cầu này (${e.message}). Bạn thử lại giúp mình nhé.`,
         },
       ]);
-      setMsg("");
-    } catch (e: any) {
-      alert(e.message);
     } finally {
       setSending(false);
     }
   };
 
   return (
-    <>
-      <h1 className="h3 mb-2">Chat AI</h1>
-      <p className="text-muted">
-        Hỏi về sản phẩm, đổi trả, bảo hành, vận chuyển hoặc đơn hàng của bạn.
-      </p>
+    <div className="row justify-content-center fade-up">
+      <div className="col-lg-8">
+        <h1 className="section-title h3 mb-1">Chat với trợ lý AI</h1>
+        <p className="text-muted mb-4">
+          Hỏi về sản phẩm, đổi trả, bảo hành, vận chuyển hoặc đơn hàng của bạn. Chatbox này cũng
+          luôn có ở góc phải dưới mọi trang.
+        </p>
 
-      <div className="d-flex flex-wrap gap-2 mb-4">
-        {SUGGESTIONS.map((s) => (
-          <button key={s} className="btn btn-outline-primary btn-sm" onClick={() => send(s)}>
-            {s}
-          </button>
-        ))}
-      </div>
+        <div className="shop-card overflow-hidden">
+          <div className="chat-header">
+            <div className="chat-avatar" aria-hidden>
+              🤖
+              <span className="chat-online-dot" />
+            </div>
+            <div style={{ position: "relative", zIndex: 1 }}>
+              <div className="fw-bold lh-sm">Trợ lý AI của shop</div>
+              <div className="small" style={{ opacity: 0.85 }}>
+                ● Đang hoạt động — trả lời ngay
+              </div>
+            </div>
+          </div>
 
-      <div className="card shadow-sm mb-3">
-        <div className="card-body" style={{ minHeight: 200 }}>
-          {log.length === 0 ? (
-            <p className="text-muted mb-0">
-              Chưa có tin nhắn nào. Thử bấm một câu gợi ý ở trên, hoặc gõ câu hỏi của bạn.
-            </p>
-          ) : (
-            log.map((m, i) => (
-              <div key={i} className="mb-3">
-                <div className="d-flex justify-content-end">
-                  <div
-                    className="bg-primary text-white rounded-3 px-3 py-2"
-                    style={{ maxWidth: "80%" }}
-                  >
-                    {m.q}
+          <div className="chat-messages" ref={scrollRef} style={{ height: 420 }}>
+            {log.map((m, i) =>
+              m.role === "user" ? (
+                <div key={i} className="chat-row user">
+                  <div className="chat-bubble user">{m.text}</div>
+                </div>
+              ) : (
+                <div key={i} className="chat-row">
+                  <div className="chat-mini-avatar" aria-hidden>
+                    🤖
+                  </div>
+                  <div className="chat-bubble bot">
+                    {m.text}
+                    {m.needsApproval && (
+                      <>
+                        <br />
+                        <span className="chat-approval-note">
+                          ⚠️ Cần bạn xác nhận trước khi thực hiện
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
-                <div className="d-flex mt-1">
-                  <div
-                    className="bg-light border rounded-3 px-3 py-2"
-                    style={{ maxWidth: "80%", whiteSpace: "pre-wrap" }}
-                  >
-                    {m.a}
-                  </div>
+              ),
+            )}
+            {sending && (
+              <div className="chat-row" aria-label="Trợ lý đang gõ">
+                <div className="chat-mini-avatar" aria-hidden>
+                  🤖
+                </div>
+                <div className="chat-bubble bot">
+                  <span className="typing-dots">
+                    <span />
+                    <span />
+                    <span />
+                  </span>
                 </div>
               </div>
-            ))
-          )}
+            )}
+          </div>
+
+          <div className="chat-chips">
+            {SUGGESTIONS.map((s) => (
+              <button key={s} className="chat-chip" onClick={() => send(s)} disabled={sending}>
+                {s}
+              </button>
+            ))}
+          </div>
+
+          <form
+            className="chat-input-bar"
+            onSubmit={(e) => {
+              e.preventDefault();
+              send();
+            }}
+          >
+            <input
+              value={msg}
+              onChange={(e) => setMsg(e.target.value)}
+              placeholder="Nhập câu hỏi của bạn..."
+              aria-label="Nhập câu hỏi"
+              maxLength={500}
+            />
+            <button
+              type="submit"
+              className="chat-send-btn"
+              disabled={sending || !msg.trim()}
+              aria-label="Gửi tin nhắn"
+            >
+              <span aria-hidden>➤</span>
+            </button>
+          </form>
         </div>
       </div>
-
-      <div className="input-group shadow-sm">
-        <input
-          value={msg}
-          onChange={(e) => setMsg(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && send()}
-          className="form-control"
-          placeholder="Nhập câu hỏi..."
-          disabled={sending}
-        />
-        <button className="btn btn-primary" onClick={() => send()} disabled={sending}>
-          {sending ? "Đang gửi..." : "Gửi"}
-        </button>
-      </div>
-    </>
+    </div>
   );
 }

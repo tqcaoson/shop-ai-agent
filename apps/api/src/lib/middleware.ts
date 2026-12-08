@@ -52,6 +52,22 @@ export function auth(req: AuthedRequest, res: Response, next: NextFunction) {
 }
 
 /**
+ * Xác thực tùy chọn, dùng cho chatbox AI: khách chưa đăng nhập vẫn
+ * chat được (hỏi kiến thức/sản phẩm), nên không có token thì vẫn cho
+ * qua với req.user để trống. Có token mà sai thì vẫn trả 401 như auth()
+ * để không âm thầm hạ cấp một phiên đăng nhập hỏng xuống khách.
+ */
+export function optionalAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+  const token = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+
+  if (!token) {
+    return next();
+  }
+
+  return auth(req, res, next);
+}
+
+/**
  * Yêu cầu người dùng phải có một quyền cụ thể (ví dụ "product.write").
  * ADMIN luôn được qua, vì ADMIN có toàn bộ quyền của shop.
  * Thiếu quyền thì ghi audit log DENIED rồi trả về 403.

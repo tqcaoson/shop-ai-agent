@@ -81,3 +81,23 @@ export function removeCartItem(userId: string, cartItemId: string): Cart {
 
   return getCart(userId);
 }
+
+/**
+ * Đặt lại số lượng của một dòng trong giỏ (cho nút +/- ở trang giỏ hàng).
+ * Số lượng 0 thì xóa dòng đó khỏi giỏ.
+ */
+export function updateCartItemQuantity(userId: string, cartItemId: string, quantity: number): Cart {
+  const cart = getCart(userId);
+
+  if (quantity <= 0) {
+    db.prepare("DELETE FROM cart_items WHERE id=? AND cart_id=?").run(cartItemId, cart.id);
+  } else {
+    db.prepare("UPDATE cart_items SET quantity=? WHERE id=? AND cart_id=?").run(
+      quantity,
+      cartItemId,
+      cart.id,
+    );
+  }
+
+  return getCart(userId);
+}
