@@ -5,6 +5,7 @@ import "./globals.css";
 
 import type { Metadata } from "next";
 
+import { ChatProvider } from "../components/ChatStore";
 import ChatWidget from "../components/ChatWidget";
 import FeedbackHost from "../components/Feedback";
 import Footer from "../components/Footer";
@@ -33,11 +34,15 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
       </head>
       <body suppressHydrationWarning>
-        <Header />
-        <main className="container py-4 py-lg-5">{children}</main>
-        <Footer />
-        <ChatWidget />
-        <FeedbackHost />
+        {/* ChatProvider giữ hội thoại AI dùng chung cho chatbox nhỏ và
+            trang /chat trong suốt lần tải trang (reload mới mất). */}
+        <ChatProvider>
+          <Header />
+          <main className="container py-4 py-lg-5">{children}</main>
+          <Footer />
+          <ChatWidget />
+          <FeedbackHost />
+        </ChatProvider>
       </body>
     </html>
   );

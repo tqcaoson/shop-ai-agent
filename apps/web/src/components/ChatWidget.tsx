@@ -2,25 +2,14 @@
 // nút tròn nổi ở góc phải dưới (có vòng sóng + nhãn gợi ý), bấm vào thì
 // panel chat bật lên với hiệu ứng nảy, có avatar, trạng thái "đang hoạt
 // động", bong bóng tin nhắn, ba chấm "đang gõ", chip câu hỏi gợi ý và
-// ô nhập bo tròn. Component nằm ở layout gốc nên cuộc trò chuyện được
-// giữ nguyên khi chuyển trang.
+// ô nhập bo tròn. Hội thoại nằm ở kho dùng chung (ChatStore) nên đoạn
+// chat được giữ nguyên khi chuyển trang và đồng bộ với trang /chat,
+// chỉ mất khi tải lại trang.
 "use client";
 
 import { useEffect, useRef, useState } from "react";
 
-import { api, getStoredUser, notifyCartChanged } from "../lib/api";
-import { toast } from "./Feedback";
-
-type Message = {
-  id: number;
-  role: "user" | "bot";
-  text: string;
-  time: string;
-  needsApproval?: boolean;
-  // Hành động AI đề xuất (đặt đơn/hủy đơn/thêm giỏ) đang chờ xác nhận.
-  pendingAction?: { id: string; summary: string };
-  actionState?: "pending" | "working" | "done" | "rejected";
-};
+import { useChat } from "./ChatStore";
 
 const SUGGESTIONS = [
   "Chính sách đổi trả thế nào?",
@@ -29,19 +18,13 @@ const SUGGESTIONS = [
   "mua áo thun cotton",
 ];
 
-function nowTime() {
-  return new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-}
-
 export default function ChatWidget() {
+  const { messages, sending, ensureGreeting, send: sendToStore, decideAction } = useChat();
   const [open, setOpen] = useState(false);
   const [closing, setClosing] = useState(false);
   const [everOpened, setEverOpened] = useState(false);
   const [showLabel, setShowLabel] = useState(false);
-  const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
-  const [sending, setSending] = useState(false);
-  const nextId = useRef(1);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -91,14 +74,8 @@ export default function ChatWidget() {
     }
     setOpen(true);
     setShowLabel(false);
-    if (!everOpened) {
-      setEverOpened(true);
-      const user = getStoredUser();
-      const greeting = user
-        ? `Xin chào ${user.name}! 👋 Mình là trợ lý AI của shop. Bạn cần tư vấn sản phẩm, đổi trả, phí ship hay kiểm tra đơn hàng?`
-        : "Xin chào! 👋 Mình là trợ lý AI của shop. Bạn cần tư vấn sản phẩm, đổi trả hay phí ship? Đăng nhập xong mình còn kiểm tra được đơn hàng của bạn nữa.";
-      setMessages([{ id: nextId.current++, role: "bot", text: greeting, time: nowTime() }]);
-    }
+    if (!everOpened) setEverOpened(true);
+    ensureGreeting();
     setTimeout(() => inputRef.current?.focus(), 380);
   };
   const toggleRef = useRef(toggle);
@@ -107,87 +84,9 @@ export default function ChatWidget() {
   const send = async (raw?: string) => {
     const question = (raw ?? input).trim();
     if (!question || sending) return;
-
-    setMessages((prev) => [
-      ...prev,
-      { id: nextId.current++, role: "user", text: question, time: nowTime() },
-    ]);
     setInput("");
-    setSending(true);
-
-    try {
-      const d = await api("/agent/chat", {
-        method: "POST",
-        body: JSON.stringify({ message: question }),
-      });
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: nextId.current++,
-          role: "bot",
-          text: d.response,
-          time: nowTime(),
-          needsApproval: !!d.requiresApproval && !d.pendingAction,
-          pendingAction: d.pendingAction
-            ? { id: d.pendingAction.id, summary: d.pendingAction.summary }
-            : undefined,
-          actionState: d.pendingAction ? "pending" : undefined,
-        },
-      ]);
-    } catch (e: any) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: nextId.current++,
-          role: "bot",
-          text: `Xin lỗi, mình chưa xử lý được yêu cầu này (${e.message}). Bạn thử lại giúp mình nhé.`,
-          time: nowTime(),
-        },
-      ]);
-    } finally {
-      setSending(false);
-      setTimeout(() => inputRef.current?.focus(), 50);
-    }
-  };
-
-  // Người dùng bấm Xác nhận/Hủy bỏ trên đề xuất của AI. Backend kiểm
-  // tra lại toàn bộ điều kiện rồi mới thực thi; kết quả hiện thành
-  // tin nhắn mới của trợ lý.
-  const decideAction = async (message: Message, confirm: boolean) => {
-    if (!message.pendingAction || message.actionState !== "pending") return;
-    setMessages((prev) =>
-      prev.map((m) => (m.id === message.id ? { ...m, actionState: "working" } : m)),
-    );
-    try {
-      const d = await api(`/agent/actions/${confirm ? "confirm" : "reject"}`, {
-        method: "POST",
-        body: JSON.stringify({ action_id: message.pendingAction.id }),
-      });
-      setMessages((prev) => [
-        ...prev.map((m) =>
-          m.id === message.id
-            ? { ...m, actionState: confirm ? ("done" as const) : ("rejected" as const) }
-            : m,
-        ),
-        { id: nextId.current++, role: "bot" as const, text: d.message, time: nowTime() },
-      ]);
-      if (confirm) {
-        notifyCartChanged();
-        toast(d.message);
-      }
-    } catch (e: any) {
-      setMessages((prev) => [
-        ...prev.map((m) =>
-          m.id === message.id ? { ...m, actionState: "rejected" as const } : m,
-        ),
-        {
-          id: nextId.current++,
-          role: "bot" as const,
-          text: e.message || "Không thực hiện được, bạn thử lại giúp mình nhé.",
-          time: nowTime(),
-        },
-      ]);
-    }
+    await sendToStore(question);
+    setTimeout(() => inputRef.current?.focus(), 50);
   };
 
   return (

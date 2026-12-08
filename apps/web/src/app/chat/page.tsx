@@ -1,11 +1,11 @@
-// Trang Chat AI (bản toàn trang). Ngoài trang này, chatbox AI còn
-// được nhúng ở góc phải mọi trang (xem components/ChatWidget.tsx).
+// Trang Chat AI (bản toàn trang). Hội thoại dùng chung kho với
+// chatbox nhỏ ở góc phải (ChatStore): chat ở đâu cũng thấy cùng một
+// đoạn chat, giữ nguyên khi chuyển trang, reload mới mất.
 "use client";
 
 import { useEffect, useRef, useState } from "react";
 
-import { api, notifyCartChanged } from "../../lib/api";
-import { toast } from "../../components/Feedback";
+import { useChat } from "../../components/ChatStore";
 
 const SUGGESTIONS = [
   "Chính sách đổi trả thế nào?",
@@ -14,24 +14,15 @@ const SUGGESTIONS = [
   "mua áo thun cotton",
 ];
 
-type Message = {
-  role: "user" | "bot";
-  text: string;
-  needsApproval?: boolean;
-  pendingAction?: { id: string; summary: string };
-  actionState?: "pending" | "working" | "done" | "rejected";
-};
-
 export default function Chat() {
+  const { messages: log, sending, ensureGreeting, send: sendToStore, decideAction } = useChat();
   const [msg, setMsg] = useState("");
-  const [log, setLog] = useState<Message[]>([
-    {
-      role: "bot",
-      text: "Xin chào! 👋 Mình là trợ lý AI của shop. Bạn cần tư vấn sản phẩm, đổi trả, phí ship hay kiểm tra đơn hàng?",
-    },
-  ]);
-  const [sending, setSending] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Vào trang chat lần đầu (chưa chat ở đâu) thì hiện lời chào.
+  useEffect(() => {
+    ensureGreeting();
+  }, [ensureGreeting]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -44,72 +35,8 @@ export default function Chat() {
   const send = async (text?: string) => {
     const question = (text ?? msg).trim();
     if (!question || sending) return;
-
-    setLog((prev) => [...prev, { role: "user", text: question }]);
     setMsg("");
-    setSending(true);
-
-    try {
-      const d = await api("/agent/chat", {
-        method: "POST",
-        body: JSON.stringify({ message: question }),
-      });
-      setLog((prev) => [
-        ...prev,
-        {
-          role: "bot",
-          text: d.response,
-          needsApproval: !!d.requiresApproval && !d.pendingAction,
-          pendingAction: d.pendingAction
-            ? { id: d.pendingAction.id, summary: d.pendingAction.summary }
-            : undefined,
-          actionState: d.pendingAction ? "pending" : undefined,
-        },
-      ]);
-    } catch (e: any) {
-      setLog((prev) => [
-        ...prev,
-        {
-          role: "bot",
-          text: `Xin lỗi, mình chưa xử lý được yêu cầu này (${e.message}). Bạn thử lại giúp mình nhé.`,
-        },
-      ]);
-    } finally {
-      setSending(false);
-    }
-  };
-
-  // Bấm Xác nhận/Hủy bỏ trên đề xuất của AI (đặt đơn, hủy đơn, thêm giỏ).
-  const decideAction = async (index: number, message: Message, confirm: boolean) => {
-    if (!message.pendingAction || message.actionState !== "pending") return;
-    setLog((prev) =>
-      prev.map((m, i) => (i === index ? { ...m, actionState: "working" as const } : m)),
-    );
-    try {
-      const d = await api(`/agent/actions/${confirm ? "confirm" : "reject"}`, {
-        method: "POST",
-        body: JSON.stringify({ action_id: message.pendingAction.id }),
-      });
-      setLog((prev) => [
-        ...prev.map((m, i) =>
-          i === index
-            ? { ...m, actionState: confirm ? ("done" as const) : ("rejected" as const) }
-            : m,
-        ),
-        { role: "bot" as const, text: d.message },
-      ]);
-      if (confirm) {
-        notifyCartChanged();
-        toast(d.message);
-      }
-    } catch (e: any) {
-      setLog((prev) => [
-        ...prev.map((m, i) =>
-          i === index ? { ...m, actionState: "rejected" as const } : m,
-        ),
-        { role: "bot" as const, text: e.message || "Không thực hiện được, bạn thử lại giúp mình nhé." },
-      ]);
-    }
+    await sendToStore(question);
   };
 
   return (
@@ -136,13 +63,13 @@ export default function Chat() {
           </div>
 
           <div className="chat-messages" ref={scrollRef} style={{ height: 420 }}>
-            {log.map((m, i) =>
+            {log.map((m) =>
               m.role === "user" ? (
-                <div key={i} className="chat-row user">
+                <div key={m.id} className="chat-row user">
                   <div className="chat-bubble user">{m.text}</div>
                 </div>
               ) : (
-                <div key={i} className="chat-row">
+                <div key={m.id} className="chat-row">
                   <div className="chat-mini-avatar" aria-hidden>
                     🤖
                   </div>
@@ -164,14 +91,14 @@ export default function Chat() {
                             <button
                               className="chat-action-confirm"
                               disabled={m.actionState === "working"}
-                              onClick={() => decideAction(i, m, true)}
+                              onClick={() => decideAction(m, true)}
                             >
                               {m.actionState === "working" ? "Đang xử lý..." : "✅ Xác nhận"}
                             </button>
                             <button
                               className="chat-action-reject"
                               disabled={m.actionState === "working"}
-                              onClick={() => decideAction(i, m, false)}
+                              onClick={() => decideAction(m, false)}
                             >
                               Hủy bỏ
                             </button>
