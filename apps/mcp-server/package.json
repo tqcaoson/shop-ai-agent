@@ -1,1 +1,19 @@
-{"dependencies":{"@modelcontextprotocol/sdk":"^1.12.0","zod":"^3.24.1"},"devDependencies":{"tsx":"^4.19.2","typescript":"^5.7.2"},"name":"apps-mcp-server","private":true,"scripts":{"dev":"tsx watch src/server.ts","start":"tsx src/server.ts"},"version":"1.0.0"}
+{
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "name": "apps-mcp-server",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "dev:http": "tsx watch src/http-server.ts",
+    "start:http": "tsx src/http-server.ts"
+  },
+  "version": "1.0.0"
+}

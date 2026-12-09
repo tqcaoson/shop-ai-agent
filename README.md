@@ -202,6 +202,96 @@ MCP Server đang chạy qua stdio, gọi API ở http://localhost:4000
 Tool ghi bắt buộc `confirm=true`, và `create_order` hỗ trợ
 `idempotencyKey` để retry không tạo trùng đơn.
 
+### Bước A5 — Export MCP cho Claude.ai qua Cloudflare Tunnel (test)
+
+Claude.ai Custom Connector gọi MCP từ cloud của Anthropic, nên
+không dùng được MCP stdio ở Bước A4 và không gọi thẳng
+`localhost` được. Project có thêm MCP remote qua Streamable HTTP
+tại `http://127.0.0.1:4100/mcp`; Cloudflare Tunnel đưa endpoint
+này ra một URL HTTPS public để Claude.ai gọi vào máy local.
+
+Bản test này **bỏ qua đăng nhập/OAuth ở tầng MCP**: Claude không
+phải gửi token. MCP tự đăng nhập một tài khoản shop cố định
+(mặc định `customer@shop.local`) và mọi tool — tra hàng, xem đơn,
+đặt đơn, hủy đơn — đều chạy dưới tài khoản đó. Đổi tài khoản bằng
+`MCP_REMOTE_USER_EMAIL` / `MCP_REMOTE_USER_PASSWORD` trong `.env`.
+Backend vẫn kiểm tra đơn thuộc tài khoản cố định này; muốn đặt/hủy
+đơn được thì tài khoản phải có quyền tương ứng (customer hoặc
+admin, staff không có quyền tạo đơn).
+
+Chạy theo đúng thứ tự:
+
+1. Chạy Shop API như Bước A2 (hoặc Docker như Cách B), kiểm tra
+   `http://localhost:4000/health` trả `ok:true`.
+2. Terminal mới, chạy MCP HTTP:
+
+   ```bash
+   npm --workspace apps/mcp-server run dev:http
+   ```
+
+   Windows PowerShell, nếu muốn đổi tài khoản cố định mà không sửa
+   `.env`:
+
+   ```powershell
+   $env:MCP_REMOTE_USER_EMAIL="customer@shop.local"
+   $env:MCP_REMOTE_USER_PASSWORD="Customer123!"
+   npm --workspace apps/mcp-server run dev:http
+   ```
+
+   Đúng sẽ thấy `MCP HTTP đang chạy tại http://127.0.0.1:4100/mcp`.
+   Kiểm tra thêm: mở `http://127.0.0.1:4100/health` phải trả
+   `{"ok":true,...}`.
+3. Terminal mới nữa, mở Cloudflare Tunnel (cần cài `cloudflared`
+   trước):
+
+   ```bash
+   cloudflared tunnel --url http://localhost:4100
+   ```
+
+   Lệnh in ra URL dạng `https://....trycloudflare.com`. Endpoint
+   MCP để dán vào Claude là URL đó **kèm `/mcp`**, ví dụ
+   `https://abc-def.trycloudflare.com/mcp`.
+4. Vào Claude.ai → **Customize → Connectors → Add custom
+   connector**, đặt tên ví dụ `Shop Local`, dán URL `/mcp` ở trên.
+   Phần OAuth/client ID/client secret để trống vì bản test không
+   có đăng nhập ở tầng MCP. Lưu rồi bật connector trong khung chat.
+5. Thử trong chat Claude.ai:
+
+   - `Dùng Shop Local tìm áo thun, còn hàng không, giá bao nhiêu?`
+   - `Dùng Shop Local liệt kê đơn hàng của tôi`
+   - `Dùng Shop Local đặt 1 áo thun cotton trắng, giao tới <địa chỉ của bạn>. Trước khi đặt hãy tóm tắt lại để tôi xác nhận.`
+   - Sau khi Claude tóm tắt và bạn xác nhận, Claude mới gọi
+     `create_order` với `confirm=true`.
+   - `Dùng Shop Local tra đơn DH-...` (nhận cả mã đơn, không cần id)
+
+Lưu ý khi test:
+
+- URL `trycloudflare.com` của quick tunnel **đổi mỗi lần chạy lại**
+  `cloudflared`; đổi URL thì phải sửa lại connector trong Claude.ai.
+  Muốn URL cố định thì tạo named tunnel gắn với domain của bạn.
+- **Ai có URL tunnel cũng gọi được tool như tài khoản cố định**,
+  kể cả đặt/hủy đơn. Chỉ chia sẻ URL cho Claude.ai khi test, test
+  xong tắt `cloudflared` và MCP HTTP ngay. Không dùng cách bỏ qua
+  đăng nhập này cho shop thật.
+- Claude kết nối không được thì kiểm tra lần lượt: API `:4000`
+  còn chạy không, MCP `:4100/health` có `ok:true` không, URL dán
+  vào Claude có tận cùng bằng `/mcp` không, và terminal MCP có log
+  `rpc=initialize` / `rpc=tools/list` khi Claude gọi tới không.
+  Không thấy log nào nghĩa là request chưa qua được tunnel.
+
+Nếu chạy shop bằng Docker, MCP HTTP cũng chạy trong Docker bằng
+profile riêng (API/web chạy như Cách B trước):
+
+```bash
+docker compose --profile mcp up -d --build mcp-http
+docker compose logs -f mcp-http
+cloudflared tunnel --url http://localhost:4100
+```
+
+Cổng 4100 trong compose chỉ publish ở `127.0.0.1` của máy host,
+không mở ra mạng LAN; chỉ Cloudflare Tunnel trên chính máy đó
+nối vào được.
+
 ## Cách B — Setup môi trường Docker
 
 ### Bước B0 — Cài Docker (chỉ làm 1 lần)
@@ -443,7 +533,9 @@ shop-ai-agent/
 │   ├── src/lib/           # state, errors, middleware (auth, RBAC, rate limit)
 │   └── src/modules/       # auth, users, products, cart, orders, agent, rag, health
 │                          # mỗi module có service (logic) + routes (HTTP) riêng
-├── apps/mcp-server/   # MCP Server: 9 tool, gọi API bằng JWT user
+├── apps/mcp-server/   # MCP Server: 9 tool; stdio cần JWT user,
+│                      # HTTP remote cho Claude.ai qua Cloudflare Tunnel
+│                      # tự đăng nhập tài khoản cố định (bản test)
 ├── packages/database/ # Prisma schema (Postgres, để dành) + SQLite runtime (node:sqlite)
 ├── packages/shared-types/ # AgentState, TOOL_PERMISSIONS
 ├── packages/security/ # JWT, hash mật khẩu, Input/Output Guard

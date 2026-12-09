@@ -11,7 +11,8 @@
     "seed": "npm --workspace apps/api run seed",
     "test": "npm --workspace apps/api run test",
     "format": "prettier --write \"apps/*/src/**/*.{ts,tsx}\" \"packages/*/src/**/*.{ts,tsx}\"",
-    "format:check": "prettier --check \"apps/*/src/**/*.{ts,tsx}\" \"packages/*/src/**/*.{ts,tsx}\""
+    "format:check": "prettier --check \"apps/*/src/**/*.{ts,tsx}\" \"packages/*/src/**/*.{ts,tsx}\"",
+    "dev:mcp:http": "npm --workspace apps/mcp-server run dev:http"
   },
   "version": "1.0.0",
   "workspaces": [
